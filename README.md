@@ -1,11 +1,92 @@
-# Elegoo Neptune 3 Pro · 无损改 Klipper · 原厂串口屏桥接 · 一键部署
+# Elegoo Neptune 3 Pro · 无损 Klipper 改造 · 原厂串口屏桥接
 
 [English](README.en.md) | **中文**
 
+**面向 Elegoo Neptune 3 Pro 机主的无损 Klipper 改造：用 MCU 固件内的 UART 桥接，让原厂 TJC 串口屏在刷 Klipper 后继续工作，并附一键部署脚本。**
+
+[![GitHub stars](https://img.shields.io/github/stars/zhangbo010/neptune3pro-klipper-screen-bridge?style=social)](https://github.com/zhangbo010/neptune3pro-klipper-screen-bridge/stargazers)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+[![GitHub last commit](https://img.shields.io/github/last-commit/zhangbo010/neptune3pro-klipper-screen-bridge)](https://github.com/zhangbo010/neptune3pro-klipper-screen-bridge/commits)
 ![Klipper](https://img.shields.io/badge/Klipper-v0.13.x-green)
 ![MCU](https://img.shields.io/badge/MCU-STM32F401RCT6-orange)
 ![Host](https://img.shields.io/badge/Host-MKS%20Pi%20%2F%20Armbian-lightgrey)
+
+<p align="center">
+  <a href="#快速开始"><strong>快速开始</strong></a> &nbsp;·&nbsp;
+  <a href="docs/RUNBOOK.zh.md"><strong>完整 RUNBOOK</strong></a> &nbsp;·&nbsp;
+  <a href="docs/改造方案与踩坑总结.md"><strong>改造方案与踩坑总结</strong></a> &nbsp;·&nbsp;
+  <a href="docs/烧录说明.txt"><strong>烧录说明</strong></a>
+</p>
+
+---
+
+## 功能概览
+
+- **无损改造**：不改屏线、不焊主板、不拆屏 —— 原厂 4P4C 电话线直插 J33，刷 Klipper 后原厂 TJC 屏继续可用。
+- **MCU 固件内 UART 桥接**：屏幕数据经主板 J33 → `USART6 PA12/PA11` → Klipper 字节管道 → 上位机 PTY `/tmp/ttyTJC` → KlipperLCD。
+- **三线直连上位机**：主板 J17（原 WiFi 座，`USART2 PA3/PA2`）三根线直连 MKS Pi `UART0`，不再占用 USB 口。
+- **屏幕 WiFi 面板**：原厂屏内建 WiFi 扫描/连接面板，含热插拔重初始化。
+- **一键部署**：`deploy/install.sh` 打补丁、装配置、装屏幕服务，并按需在线刷固件（8 步，幂等可重跑）；`deploy/verify.sh` 做部署后只读健康检查。
+- **可复现构建**：给出 Katapult / Klipper 的 `menuconfig` 关键选项、补丁点与 `out/autoconf.h` 校验命令。
+- **预编译产物**：Katapult 引导器（2,286 B）、Klipper 屏桥接固件（35,864 B）与 `20240129.tft` 屏固件（6.6 MB），附 SHA256 校验表。
+- **完整文档**：RUNBOOK、改造方案与 6 大踩坑复盘、烧录说明、主板官方原理图随仓库提供。
+- **已实测打通**：2026-11-11，Klipper `state: ready`，0 重传 / 0 丢包，屏幕热插拔自动重连。
+
+---
+
+## 支持状态
+
+| 形态 | 状态 | 说明 |
+|---|---|---|
+| Neptune 3 Pro（ZNP Robin Nano_DW V2.2 / STM32F401RCT6）+ 原厂 TJC4827X243_011 屏 + MKS Pi V1.1 | 已实测打通 | 2026-11-11：Klipper `state: ready`，0 重传 / 0 丢包，屏幕热插拔自动重连 |
+| 屏幕 WiFi 扫描/连接面板 | 已附带 | 含热插拔重初始化；按 §5.8 第 6 项验证 |
+| 一键部署（`deploy/install.sh`，可加 `--flash --yes`） | 已提供 | 8 步、幂等可重跑；`deploy/verify.sh` 做只读健康检查 |
+| 从源码编译固件（`--build`） | 文档所述，未独立复核 | 16 KiB 偏移、USART2 250000、USART6 PA12/PA11 115200 |
+| 回原厂 Marlin | 需自备官方固件 | 原厂 bootloader 已被 Katapult 覆盖，本仓库不含官方固件 |
+| Neptune 3 / Neptune 4 | 不适用 | 主板不同 |
+
+---
+
+## 快速开始
+
+前提：MKS Pi 上已用 KIAUH 装好 **Klipper + Moonraker + Mainsail**，且板上已烧过 **Katapult**（见下文 §5.3）。
+
+```bash
+# 1) 拉脚本并执行（会打补丁、装配置、装屏幕服务、重启服务，并按需在线刷固件）
+curl -fsSL https://raw.githubusercontent.com/zhangbo010/neptune3pro-klipper-screen-bridge/main/deploy/install.sh \
+  -o /tmp/install.sh
+sudo bash /tmp/install.sh --flash --yes
+
+# 2) 健康检查
+curl -fsSL https://raw.githubusercontent.com/zhangbo010/neptune3pro-klipper-screen-bridge/main/deploy/verify.sh -o /tmp/verify.sh
+sudo bash /tmp/verify.sh
+```
+
+完整流程见 [docs/RUNBOOK.zh.md](docs/RUNBOOK.zh.md)；改造方案与踩坑见 [docs/改造方案与踩坑总结.md](docs/改造方案与踩坑总结.md)；双段地址速查见 [docs/烧录说明.txt](docs/烧录说明.txt)。其余细节见下文[使用指南](#使用指南)。
+
+---
+
+## 技术栈
+
+| 类别 | 技术 |
+|---|---|
+| 打印机 | Elegoo Neptune 3 Pro（ZNP Robin Nano_DW V2.2，STM32F401RCT6，8 MHz 晶振） |
+| 固件 | Klipper（v0.13.x）、Katapult 引导器（16 KiB 偏移） |
+| MCU 通信 | USART2 PA3/PA2 @ 250000（主板 J17）；USART6 PA12/PA11 @ 115200（主板 J33） |
+| 上位机 | MKS Pi V1.1（RK3328 / 1 GB）或带 3.3V UART 的 Debian ARM 主机；Armbian / Debian 12 bookworm |
+| 软件栈 | Klipper + Moonraker + Mainsail、Python 3、pyserial、systemd、`nmcli` |
+| 屏幕 | 原厂陶晶驰 TJC4827X243_011（4P4C 电话线）；屏幕固件 `20240129.tft` |
+| 屏幕服务 | KlipperLCD（仓库内增强版 `main.py` / `lcd.py`） |
+| 桥接实现 | `screen_bridge.c`（MCU 侧）与 `screen_bridge.py`（上位机 PTY） |
+| 部署与烧录工具 | `deploy/*.sh`、Katapult `flashtool`、STM32CubeProgrammer + ST-Link、`stm32flash`、`xxd`、`sha256sum` |
+
+---
+
+## 使用指南
+
+> 原 README 的九个章节按主题收进本指南。更完整的流程（编译 → 烧录 → 配置 → 排查）见 [docs/RUNBOOK.zh.md](docs/RUNBOOK.zh.md)，改造方案与 6 大踩坑见 [docs/改造方案与踩坑总结.md](docs/改造方案与踩坑总结.md)，双段地址速查见 [docs/烧录说明.txt](docs/烧录说明.txt)。
+
+### 一、架构
 
 > **不改屏线、不焊主板、不拆屏**：Elegoo 海王星 3 Pro 原厂主板（ZNP Robin Nano_DW V2.2 / STM32F401RCT6）
 > 刷 Klipper 后，原厂 4P4C 电话线串口屏继续可用 —— 靠 **MCU 固件内部 UART 桥接**，
@@ -15,10 +96,6 @@
 - 状态：**已实测打通**（2026-11-11，Klipper `state: ready`，0 重传 / 0 丢包，屏幕热插拔自动重连）
 - 固件布局：**Katapult `@0x08000000`（16 KiB 引导区）+ Klipper `@0x08004000`（16 KiB 偏移）**
 - 附带：屏幕 **WiFi 扫描/连接面板**（含热插拔重初始化）、**一键部署脚本**、完整踩坑复盘
-
----
-
-## 一、架构
 
 ```text
                  J17 (USART2 PA3/PA2, 250000 8N1, 3.3V TTL)
@@ -42,7 +119,7 @@
 
 ---
 
-## 二、三个地址、两个波特率（动手前先记住）
+### 二、三个地址、两个波特率（动手前先记住）
 
 | 项 | 值 | 说明 |
 |---|---|---|
@@ -58,7 +135,7 @@
 
 ---
 
-## 三、仓库结构
+### 三、仓库结构
 
 ```text
 neptune3pro-klipper-screen-bridge/
@@ -89,9 +166,9 @@ neptune3pro-klipper-screen-bridge/
 
 ---
 
-## 四、一键部署（推荐）
+### 四、一键部署（推荐）
 
-前提：MKS Pi 上已用 KIAUH 装好 **Klipper + Moonraker + Mainsail**，且板上已烧过 **Katapult**（见 §6.2）。
+前提：MKS Pi 上已用 KIAUH 装好 **Klipper + Moonraker + Mainsail**，且板上已烧过 **Katapult**（见 §5.3）。
 
 ```bash
 # 1) 拉脚本并执行（会打补丁、装配置、装屏幕服务、重启服务，并按需在线刷固件）
@@ -143,9 +220,9 @@ sudo bash deploy/verify.sh                     # 验证
 
 ---
 
-## 五、详细部署步骤
+### 五、详细部署步骤
 
-### 5.1 前置条件
+#### 5.1 前置条件
 
 | 项 | 要求 |
 |---|---|
@@ -172,7 +249,7 @@ cd ~ && git clone https://github.com/dw-0/kiauh.git && ./kiauh/kiauh.sh
 # 安装：Klipper、Moonraker、Mainsail
 ```
 
-### 5.2 硬件接线
+#### 5.2 硬件接线
 
 **① 主板 J17（原 WiFi 模块座）↔ MKS Pi UART0** —— 3 根线，TX/RX 交叉
 
@@ -194,7 +271,7 @@ cd ~ && git clone https://github.com/dw-0/kiauh.git && ./kiauh/kiauh.sh
 
 **③ 上电顺序**：打印机 24V → Pi 启动（约 40 s）→ Klipper → Moonraker → KlipperLCD。
 
-### 5.3 首次烧录：Katapult 引导器（只需一次）
+#### 5.3 首次烧录：Katapult 引导器（只需一次）
 
 两种方式，任选其一。**先备份官方固件**（Elegoo 官网 SD 更新包）—— 原厂引导器会被覆盖。
 
@@ -226,7 +303,7 @@ stm32flash -b 115200 -m 8e1 -w artifacts/klipper_F401_USART2_J17_bridge.bin    -
 
 > CH340 的 DTR# 经 C33 接 RESET，打开串口会给一次复位脉冲；BOOT0 已拉高时这反而是重新进 ROM 的正常现象。
 
-### 5.4 日常在线升级（Katapult 在位，免拆机）
+#### 5.4 日常在线升级（Katapult 在位，免拆机）
 
 ```bash
 sudo bash deploy/flash.sh            # 用仓库预编译 bin
@@ -246,7 +323,7 @@ sudo systemctl start klipper && sudo systemctl restart KlipperLCD
 - `-r` 进不去时：**J1 5(RESET)-6(GND) 快速短接两次**，或断电重上电后再执行。
 - 刷前核对 flashtool 报的 SHA 与本地 `sha256sum` 一致。
 
-### 5.5 printer.cfg
+#### 5.5 printer.cfg
 
 `src/config/printer.cfg` 已含最终版（引脚、风扇、`[screen_bridge]`）。核心段落：
 
@@ -265,7 +342,7 @@ baud: 115200
 > `Z endstop: PB4`、`safe_z_home: 146.0, 95.5`。探针与 `bed_mesh` 默认注释掉；
 > 装了 CR-Touch 的机器请取消注释并把 Z 改成 `probe:z_virtual_endstop`。
 
-### 5.6 屏幕服务 KlipperLCD + WiFi 面板
+#### 5.6 屏幕服务 KlipperLCD + WiFi 面板
 
 一键脚本已包含；手动步骤如下：
 
@@ -288,7 +365,7 @@ sudo chmod 440 /etc/sudoers.d/klipper-nmcli
 - **Console 页**：点输入框弹全键盘 → 输入密码 → Send → `nmcli` 连接；密码错自动回退原网络；
 - 中文 SSID 会被过滤（屏字库无中文），英文/数字 SSID 正常。
 
-### 5.7 （可选）从源码编译固件
+#### 5.7 （可选）从源码编译固件
 
 只有当你要改引脚/波特率/桥接逻辑时才需要。
 
@@ -324,7 +401,7 @@ sha256sum out/klipper.bin     # 期望 54c573d1…df957e86，35,864 B
 
 `menuconfig` 关键项：`STM32F401` / **16KiB bootloader** / 8 MHz crystal / **Serial (USART2 PA3/PA2)** / 250000 / 打开 low-level options / **Serial screen UART bridge (USART6 PA12/PA11) = y** / 桥接波特率 115200。
 
-### 5.8 上机验证清单
+#### 5.8 上机验证清单
 
 1. `cat /proc/tty/driver/serial`：`ttyS0` 的 tx/rx 在涨，无持续 `brk/oe`；
 2. Klipper `state: ready`，`mcu_version` 与 `~/klipper` commit 对应；
@@ -339,7 +416,7 @@ sha256sum out/klipper.bin     # 期望 54c573d1…df957e86，35,864 B
 
 ---
 
-## 六、故障排查
+### 六、故障排查
 
 | 现象 | 根因 | 处理 |
 |---|---|---|
@@ -356,7 +433,7 @@ sha256sum out/klipper.bin     # 期望 54c573d1…df957e86，35,864 B
 
 ---
 
-## 七、升级与回滚
+### 七、升级与回滚
 
 **升级**：`sudo bash deploy/flash.sh --built`
 
@@ -368,7 +445,7 @@ sha256sum out/klipper.bin     # 期望 54c573d1…df957e86，35,864 B
 
 ---
 
-## 八、产物校验（SHA256）
+### 八、产物校验（SHA256）
 
 | 文件 | 大小 | SHA256 |
 |---|---:|---|
@@ -378,12 +455,62 @@ sha256sum out/klipper.bin     # 期望 54c573d1…df957e86，35,864 B
 
 ---
 
-## 九、许可与致谢
+## 贡献
 
-- 本仓库：**GNU GPL v3.0**（见 [LICENSE](LICENSE)）。包含 Klipper 派生代码，必须保持 GPL。
-- 基于并感谢：
-  - [Klipper](https://github.com/Klipper3d/klipper)（Kevin O'Connor，GPL-3.0）
-  - [Katapult](https://github.com/Arksine/katapult)（Arksine，GPL-3.0）
-  - [KlipperLCD](https://github.com/joakimtoe/KlipperLCD)（joakimtoe，GPL-3.0）及其屏幕固件 `20240129.tft`
-  - Elegoo 官方原理图 `ZNP_Robin_Nano_DW_V2.2_SCH.pdf`
-- 免责：改机有风险（覆盖原厂引导器、损坏主板/屏幕）。请自行备份官方固件并承担风险。
+欢迎提交 Issue 和 Pull Request，报告兼容性问题、改进文档或修正桥接实现。
+
+- 部署后请先运行 `sudo bash deploy/verify.sh` 做只读健康检查。
+- 动手前建议先读 [docs/RUNBOOK.zh.md](docs/RUNBOOK.zh.md) 与 [docs/改造方案与踩坑总结.md](docs/改造方案与踩坑总结.md)。
+- 提交涉及固件偏移、引脚或波特率的改动时，请同步更新文档与 `artifacts/` 的 SHA256 表。
+
+仓库未声明额外的贡献流程或 CLA。
+
+---
+
+## 许可证
+
+本仓库采用 **GNU GPL v3.0** 许可（见 [LICENSE](LICENSE)）。仓库包含 Klipper 派生代码，必须保持 GPL。
+
+> ⚠️ **免责**：改机有风险（覆盖原厂引导器、损坏主板/屏幕）。请自行备份官方固件并承担风险。
+
+---
+
+## 作者
+
+[zhangbo010](https://github.com/zhangbo010)
+
+## 贡献者
+
+<a href="https://github.com/zhangbo010/neptune3pro-klipper-screen-bridge/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=zhangbo010/neptune3pro-klipper-screen-bridge" alt="贡献者" />
+</a>
+
+## 安全致谢
+
+本项目暂无已记录的安全漏洞报告。若发现安全问题，请通过 [GitHub Issues](https://github.com/zhangbo010/neptune3pro-klipper-screen-bridge/issues) 联系维护者，并避免在公开问题中披露敏感细节。
+
+上游项目与资料致谢：
+
+- [Klipper](https://github.com/Klipper3d/klipper)（Kevin O'Connor，GPL-3.0）
+- [Katapult](https://github.com/Arksine/katapult)（Arksine，GPL-3.0）
+- [KlipperLCD](https://github.com/joakimtoe/KlipperLCD)（joakimtoe，GPL-3.0）及其屏幕固件 `20240129.tft`
+- Elegoo 官方原理图 `ZNP_Robin_Nano_DW_V2.2_SCH.pdf`
+
+---
+
+<p align="center">
+  <a href="https://github.com/zhangbo010/neptune3pro-klipper-screen-bridge">GitHub 仓库</a> &nbsp;·&nbsp;
+  <a href="docs/RUNBOOK.zh.md">完整 RUNBOOK</a> &nbsp;·&nbsp;
+  <a href="docs/改造方案与踩坑总结.md">改造方案与踩坑总结</a> &nbsp;·&nbsp;
+  <a href="https://github.com/zhangbo010">@zhangbo010</a>
+</p>
+
+## 星标历史
+
+<a href="https://star-history.com/#zhangbo010/neptune3pro-klipper-screen-bridge&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=zhangbo010/neptune3pro-klipper-screen-bridge&type=Date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=zhangbo010/neptune3pro-klipper-screen-bridge&type=Date" />
+    <img alt="星标历史" src="https://api.star-history.com/svg?repos=zhangbo010/neptune3pro-klipper-screen-bridge&type=Date" />
+  </picture>
+</a>

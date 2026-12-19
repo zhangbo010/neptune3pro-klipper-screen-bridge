@@ -1,11 +1,91 @@
-# Elegoo Neptune 3 Pro · Lossless Klipper Conversion · Stock Serial Screen Bridge · One-Click Deploy
+# Elegoo Neptune 3 Pro · Lossless Klipper Conversion · Stock Serial Screen Bridge
 
 **English** | [中文](README.md)
 
+**A lossless Klipper conversion for the Elegoo Neptune 3 Pro: an MCU-firmware UART bridge keeps the stock TJC serial display working after flashing Klipper, with one-click deployment.**
+
+[![GitHub stars](https://img.shields.io/github/stars/zhangbo010/neptune3pro-klipper-screen-bridge?style=social)](https://github.com/zhangbo010/neptune3pro-klipper-screen-bridge/stargazers)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+[![GitHub last commit](https://img.shields.io/github/last-commit/zhangbo010/neptune3pro-klipper-screen-bridge)](https://github.com/zhangbo010/neptune3pro-klipper-screen-bridge/commits)
 ![Klipper](https://img.shields.io/badge/Klipper-v0.13.x-green)
 ![MCU](https://img.shields.io/badge/MCU-STM32F401RCT6-orange)
 ![Host](https://img.shields.io/badge/Host-MKS%20Pi%20%2F%20Armbian-lightgrey)
+
+<p align="center">
+  <a href="#quick-start"><strong>Quick start</strong></a> &nbsp;·&nbsp;
+  <a href="docs/RUNBOOK.zh.md"><strong>Full RUNBOOK</strong></a> &nbsp;·&nbsp;
+  <a href="docs/改造方案与踩坑总结.md"><strong>Design notes</strong></a> &nbsp;·&nbsp;
+  <a href="docs/烧录说明.txt"><strong>Flashing cheat-sheet</strong></a>
+</p>
+
+---
+
+## Overview
+
+- **Lossless conversion** — no screen rewiring, no soldering, no panel removal: the stock 4P4C phone cable plugs straight into J33, and the original TJC display keeps working after flashing Klipper.
+- **UART bridge inside the MCU firmware** — panel data flows `J33 → USART6 PA12/PA11 → Klipper byte pipe → host PTY /tmp/ttyTJC → KlipperLCD`.
+- **3-wire host link** — mainboard J17 (former WiFi socket, `USART2 PA3/PA2`) connects to the MKS Pi `UART0`; no USB port needed.
+- **On-screen WiFi panel** — the stock panel offers WiFi scan/connect, with hot-plug re-initialisation.
+- **One-click deploy** — `deploy/install.sh` patches Klipper, installs the config and screen service, and optionally flashes firmware (8 idempotent stages); `deploy/verify.sh` runs the read-only health check.
+- **Reproducible build** — Katapult / Klipper `menuconfig` options, patch points, and `out/autoconf.h` verification commands.
+- **Prebuilt artifacts** — Katapult bootloader (2,286 B), Klipper screen-bridge firmware (35,864 B) and `20240129.tft` panel firmware (6.6 MB), plus a SHA256 table.
+- **Complete documentation** — RUNBOOK, design notes and six-pitfall post-mortem, flashing cheat-sheet, and the official mainboard schematic.
+- **Verified end-to-end** — 2026-11-11: Klipper `state: ready`, zero retransmits / drops, screen hot-plug auto-reconnect.
+
+---
+
+## Support status
+
+| Form | Status | Notes |
+|---|---|---|
+| Neptune 3 Pro (ZNP Robin Nano_DW V2.2 / STM32F401RCT6) + stock TJC4827X243_011 display + MKS Pi V1.1 | Verified end-to-end | 2026-11-11: Klipper `state: ready`, zero retransmits / drops, screen hot-plug auto-reconnect |
+| On-screen WiFi scan/connect panel | Included | Hot-plug re-initialisation; verify per §5.8 step 6 |
+| One-click deploy (`deploy/install.sh`, optionally `--flash --yes`) | Provided | 8 idempotent stages; `deploy/verify.sh` is a read-only health check |
+| Build firmware from source (`--build`) | Documented, not independently verified | 16 KiB offset, USART2 250000, USART6 PA12/PA11 115200 |
+| Back to stock Marlin | Requires your own official firmware | Stock bootloader replaced by Katapult; this repo ships no official firmware |
+| Neptune 3 / Neptune 4 | Not applicable | Different mainboard |
+
+---
+
+## Quick start
+
+Prerequisites: **Klipper + Moonraker + Mainsail** already installed on the MKS Pi (KIAUH), and **Katapult already flashed** on the board (see §5.3 below).
+
+```bash
+# 1) fetch and run the installer (patches Klipper, installs config + screen service, optionally flashes)
+curl -fsSL https://raw.githubusercontent.com/zhangbo010/neptune3pro-klipper-screen-bridge/main/deploy/install.sh -o /tmp/install.sh
+sudo bash /tmp/install.sh --flash --yes
+
+# 2) health check
+curl -fsSL https://raw.githubusercontent.com/zhangbo010/neptune3pro-klipper-screen-bridge/main/deploy/verify.sh -o /tmp/verify.sh
+sudo bash /tmp/verify.sh
+```
+
+Full walkthrough: [docs/RUNBOOK.zh.md](docs/RUNBOOK.zh.md) · design notes and pitfalls: [docs/改造方案与踩坑总结.md](docs/改造方案与踩坑总结.md) · flashing cheat-sheet: [docs/烧录说明.txt](docs/烧录说明.txt) (these notes are in Chinese). More detail is in the [Usage guide](#usage-guide).
+
+---
+
+## Tech stack
+
+| Category | Technology |
+|---|---|
+| Printer | Elegoo Neptune 3 Pro (ZNP Robin Nano_DW V2.2, STM32F401RCT6, 8 MHz crystal) |
+| Firmware | Klipper (v0.13.x), Katapult bootloader (16 KiB offset) |
+| MCU links | USART2 PA3/PA2 @ 250000 (mainboard J17); USART6 PA12/PA11 @ 115200 (mainboard J33) |
+| Host | MKS Pi V1.1 (RK3328 / 1 GB) or any Debian ARM host with a 3.3 V UART; Armbian / Debian 12 bookworm |
+| Software | Klipper + Moonraker + Mainsail, Python 3, pyserial, systemd, `nmcli` |
+| Display | Stock TJC4827X243_011 (4P4C phone cable); panel firmware `20240129.tft` |
+| Screen service | KlipperLCD (enhanced `main.py` / `lcd.py` in this repo) |
+| Bridge implementation | `screen_bridge.c` (MCU side) and `screen_bridge.py` (host PTY) |
+| Deploy & flash tools | `deploy/*.sh`, Katapult `flashtool`, STM32CubeProgrammer + ST-Link, `stm32flash`, `xxd`, `sha256sum` |
+
+---
+
+## Usage guide
+
+> The original README is regrouped here by topic. Full procedure (build → flash → configure → debug): [docs/RUNBOOK.zh.md](docs/RUNBOOK.zh.md). Design notes and the six pitfalls: [docs/改造方案与踩坑总结.md](docs/改造方案与踩坑总结.md). Dual-segment address cheat-sheet: [docs/烧录说明.txt](docs/烧录说明.txt). These linked notes are in Chinese.
+
+### 1. Architecture
 
 > **No screen rewiring, no soldering, no panel removal.** After flashing Klipper onto the stock
 > Elegoo Neptune 3 Pro mainboard (ZNP Robin Nano_DW V2.2 / STM32F401RCT6), the stock 4P4C telephone-cable
@@ -17,10 +97,6 @@
 - Status: **verified end-to-end** (2026-11-11; Klipper `state: ready`, zero retransmits/drops, screen hot-plug auto-reconnect)
 - Firmware layout: **Katapult `@0x08000000` (16 KiB boot region) + Klipper `@0x08004000` (16 KiB offset)**
 - Includes: on-screen **WiFi scan/connect panel**, **one-click deploy script**, full troubleshooting notes
-
----
-
-## 1. Architecture
 
 ```text
                  J17 (USART2 PA3/PA2, 250000 8N1, 3.3V TTL)
@@ -44,7 +120,7 @@
 
 ---
 
-## 2. Three addresses, two baud rates (memorize before you start)
+### 2. Three addresses, two baud rates (memorize before you start)
 
 | Item | Value | Note |
 |---|---|---|
@@ -61,7 +137,7 @@
 
 ---
 
-## 3. Repository layout
+### 3. Repository layout
 
 ```text
 neptune3pro-klipper-screen-bridge/
@@ -92,7 +168,7 @@ neptune3pro-klipper-screen-bridge/
 
 ---
 
-## 4. One-click deploy (recommended)
+### 4. One-click deploy (recommended)
 
 Prerequisites: **Klipper + Moonraker + Mainsail** already installed on the MKS Pi (KIAUH), and **Katapult already flashed** on the board (see §5.3).
 
@@ -145,9 +221,9 @@ sudo bash deploy/verify.sh                     # verify
 
 ---
 
-## 5. Detailed procedure
+### 5. Detailed procedure
 
-### 5.1 Prerequisites
+#### 5.1 Prerequisites
 
 | Item | Requirement |
 |---|---|
@@ -173,7 +249,7 @@ cd ~ && git clone https://github.com/dw-0/kiauh.git && ./kiauh/kiauh.sh
 # install: Klipper, Moonraker, Mainsail
 ```
 
-### 5.2 Wiring
+#### 5.2 Wiring
 
 **① Mainboard J17 (former WiFi socket) ↔ MKS Pi UART0** — 3 wires, TX/RX crossed
 
@@ -195,7 +271,7 @@ cd ~ && git clone https://github.com/dw-0/kiauh.git && ./kiauh/kiauh.sh
 
 **③ Power-up order**: printer 24 V → Pi boots (~40 s) → Klipper → Moonraker → KlipperLCD.
 
-### 5.3 First flash: Katapult bootloader (once)
+#### 5.3 First flash: Katapult bootloader (once)
 
 Pick one method. **Back up the official firmware first** (Elegoo SD-card update package) — the stock bootloader will be overwritten.
 
@@ -227,7 +303,7 @@ stm32flash -b 115200 -m 8e1 -w artifacts/klipper_F401_USART2_J17_bridge.bin -S 0
 
 > The CH340's DTR# is capacitively coupled to RESET via C33, so opening the port pulses reset — that is expected and helpful when BOOT0 is high.
 
-### 5.4 Routine OTA upgrade (Katapult present, no disassembly)
+#### 5.4 Routine OTA upgrade (Katapult present, no disassembly)
 
 ```bash
 sudo bash deploy/flash.sh            # prebuilt artifact
@@ -247,7 +323,7 @@ sudo systemctl start klipper && sudo systemctl restart KlipperLCD
 - If `-r` fails: **double-tap J1 5(RESET)-6(GND)**, or power-cycle and retry.
 - Always compare the SHA reported by flashtool with your local `sha256sum`.
 
-### 5.5 printer.cfg
+#### 5.5 printer.cfg
 
 `src/config/printer.cfg` is the final version (pins, fans, `[screen_bridge]`). Key lines:
 
@@ -266,7 +342,7 @@ baud: 115200
 > `nozzle_diameter: 0.600`, `Z endstop: PB4`, `safe_z_home: 146.0, 95.5`.
 > Probe and `bed_mesh` are commented out; with a CR-Touch, uncomment them and switch Z to `probe:z_virtual_endstop`.
 
-### 5.6 KlipperLCD service + WiFi panel
+#### 5.6 KlipperLCD service + WiFi panel
 
 Already handled by the installer; manual steps:
 
@@ -289,7 +365,7 @@ Panel operation:
 - **Console page**: tap the input box, type the password, Send → `nmcli` connects; wrong password falls back to the previous network;
 - Non-ASCII SSIDs are filtered out (panel font has no CJK glyphs); ASCII SSIDs work.
 
-### 5.7 (Optional) Build firmware from source
+#### 5.7 (Optional) Build firmware from source
 
 Only needed if you change pins / baud rates / bridge logic.
 
@@ -325,7 +401,7 @@ sha256sum out/klipper.bin    # expect 54c573d1…df957e86, 35,864 B
 
 `menuconfig` highlights: `STM32F401` / **16 KiB bootloader** / 8 MHz crystal / **Serial (USART2 PA3/PA2)** / 250000 / enable low-level options / **Serial screen UART bridge (USART6 PA12/PA11) = y** / bridge baud 115200.
 
-### 5.8 Verification checklist
+#### 5.8 Verification checklist
 
 1. `cat /proc/tty/driver/serial`: `ttyS0` tx/rx counters increase, no sustained `brk/oe`;
 2. Klipper `state: ready`; `mcu_version` matches the `~/klipper` commit;
@@ -340,7 +416,7 @@ sha256sum out/klipper.bin    # expect 54c573d1…df957e86, 35,864 B
 
 ---
 
-## 6. Troubleshooting
+### 6. Troubleshooting
 
 | Symptom | Root cause | Fix |
 |---|---|---|
@@ -357,7 +433,7 @@ sha256sum out/klipper.bin    # expect 54c573d1…df957e86, 35,864 B
 
 ---
 
-## 7. Upgrade & rollback
+### 7. Upgrade & rollback
 
 **Upgrade**: `sudo bash deploy/flash.sh --built`
 
@@ -369,7 +445,7 @@ Therefore: **back up the official firmware binary before you touch the board.**
 
 ---
 
-## 8. Artifact checksums (SHA256)
+### 8. Artifact checksums (SHA256)
 
 | File | Size | SHA256 |
 |---|---:|---|
@@ -379,12 +455,62 @@ Therefore: **back up the official firmware binary before you touch the board.**
 
 ---
 
-## 9. License & credits
+## Contributing
 
-- This repository: **GNU GPL v3.0** ([LICENSE](LICENSE)). It contains Klipper-derived code, so GPL applies.
-- Built on / thanks to:
-  - [Klipper](https://github.com/Klipper3d/klipper) (Kevin O'Connor, GPL-3.0)
-  - [Katapult](https://github.com/Arksine/katapult) (Arksine, GPL-3.0)
-  - [KlipperLCD](https://github.com/joakimtoe/KlipperLCD) (joakimtoe, GPL-3.0) and its panel firmware `20240129.tft`
-  - Elegoo official schematic `ZNP_Robin_Nano_DW_V2.2_SCH.pdf`
-- Disclaimer: modifying a printer is risky (overwriting the stock bootloader, damaging board or panel). Back up the stock firmware and proceed at your own risk.
+Issues and pull requests are welcome — for compatibility reports, documentation fixes, or bridge implementation changes.
+
+- After deploying, run `sudo bash deploy/verify.sh` for a read-only health check.
+- Read [docs/RUNBOOK.zh.md](docs/RUNBOOK.zh.md) and [docs/改造方案与踩坑总结.md](docs/改造方案与踩坑总结.md) before you start.
+- If a change touches firmware offsets, pins, or baud rates, update the docs and the `artifacts/` SHA256 table together.
+
+No additional contribution process or CLA is declared in this repository.
+
+---
+
+## License
+
+This repository is licensed under **GNU GPL v3.0** (see [LICENSE](LICENSE)). It contains Klipper-derived code, so GPL applies.
+
+> ⚠️ **Disclaimer**: modifying a printer is risky (overwriting the stock bootloader, damaging the board or panel). Back up the stock firmware and proceed at your own risk.
+
+---
+
+## Author
+
+[zhangbo010](https://github.com/zhangbo010)
+
+## Contributors
+
+<a href="https://github.com/zhangbo010/neptune3pro-klipper-screen-bridge/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=zhangbo010/neptune3pro-klipper-screen-bridge" alt="Contributors" />
+</a>
+
+## Security acknowledgements
+
+No security vulnerability reports are recorded for this project. If you find a security issue, please contact the maintainers through [GitHub Issues](https://github.com/zhangbo010/neptune3pro-klipper-screen-bridge/issues) and avoid posting sensitive details in public.
+
+Upstream projects and references, with thanks:
+
+- [Klipper](https://github.com/Klipper3d/klipper) (Kevin O'Connor, GPL-3.0)
+- [Katapult](https://github.com/Arksine/katapult) (Arksine, GPL-3.0)
+- [KlipperLCD](https://github.com/joakimtoe/KlipperLCD) (joakimtoe, GPL-3.0) and its panel firmware `20240129.tft`
+- Elegoo official schematic `ZNP_Robin_Nano_DW_V2.2_SCH.pdf`
+
+---
+
+<p align="center">
+  <a href="https://github.com/zhangbo010/neptune3pro-klipper-screen-bridge">GitHub repository</a> &nbsp;·&nbsp;
+  <a href="docs/RUNBOOK.zh.md">Full RUNBOOK</a> &nbsp;·&nbsp;
+  <a href="docs/改造方案与踩坑总结.md">Design notes</a> &nbsp;·&nbsp;
+  <a href="https://github.com/zhangbo010">@zhangbo010</a>
+</p>
+
+## Star history
+
+<a href="https://star-history.com/#zhangbo010/neptune3pro-klipper-screen-bridge&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=zhangbo010/neptune3pro-klipper-screen-bridge&type=Date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=zhangbo010/neptune3pro-klipper-screen-bridge&type=Date" />
+    <img alt="Star history" src="https://api.star-history.com/svg?repos=zhangbo010/neptune3pro-klipper-screen-bridge&type=Date" />
+  </picture>
+</a>
